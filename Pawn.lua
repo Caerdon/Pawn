@@ -27,6 +27,9 @@ local PawnInfinity = 1.79769313E308
 -- Set to true once initialization completes
 local PawnIsInitialized
 
+-- Set to true while updating an embedded item tooltip to suppress Show() calls that taint EmbeddedItemTooltip_UpdateSize
+local PawnIsUpdatingEmbeddedTooltip
+
 -- Name of our private tooltip defined in PawnUI.xml
 PawnPrivateTooltipName = "PawnPrivateTooltip1"
 
@@ -330,8 +333,11 @@ function PawnInitialize()
 			if PawnCommon.ShowQuestUpgradeAdvisor then
 				local ItemName, ItemTexture = GetQuestLogRewardInfo(QuestLogIndex, QuestID)
 				if ItemName and ItemTexture then
+					-- Suppress Show() calls to avoid tainting EmbeddedItemTooltip_UpdateSize's arithmetic on tooltip height.
+					-- (Same class of secret taint bug as the ShoppingTooltip issue above.)
+					PawnIsUpdatingEmbeddedTooltip = true
 					PawnUpdateTooltip(self.Tooltip:GetName(), "SetQuestLogItem", "reward", QuestLogIndex, QuestID, ...)
-					self.Tooltip:Show() -- resizes the tooltip's boundaries in case our annotation made it wider
+					PawnIsUpdatingEmbeddedTooltip = false
 				end
 			end
 		end)
@@ -1811,7 +1817,8 @@ function PawnUpdateTooltip(TooltipName, MethodName, Param1, ...)
 	end
 
 	-- Show the updated tooltip.
-	if TooltipWasUpdated then Tooltip:Show() end
+	-- Skip Show() for embedded tooltips to avoid tainting their size calculations.
+	if TooltipWasUpdated and not PawnIsUpdatingEmbeddedTooltip then Tooltip:Show() end
 
 	if Item and PawnCommon.DebugDoubleTooltips and TooltipName == "GameTooltip" then
 		VgerCore.Message("===== Annotating " .. TooltipName .. " for " .. tostring(Item.Name) .. ": =====")
