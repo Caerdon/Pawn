@@ -333,11 +333,20 @@ function PawnInitialize()
 			if PawnCommon.ShowQuestUpgradeAdvisor then
 				local ItemName, ItemTexture = GetQuestLogRewardInfo(QuestLogIndex, QuestID)
 				if ItemName and ItemTexture then
-					-- Suppress Show() calls to avoid tainting EmbeddedItemTooltip_UpdateSize's arithmetic on tooltip height.
-					-- (Same class of secret taint bug as the ShoppingTooltip issue above.)
+					-- Suppress Show() inside PawnUpdateTooltip to avoid tainting EmbeddedItemTooltip_UpdateSize.
 					PawnIsUpdatingEmbeddedTooltip = true
 					PawnUpdateTooltip(self.Tooltip:GetName(), "SetQuestLogItem", "reward", QuestLogIndex, QuestID, ...)
 					PawnIsUpdatingEmbeddedTooltip = false
+					-- Now resize the tooltip to include our added lines. Temporarily replace
+					-- EmbeddedItemTooltip_UpdateSize with a no-op so that Show() doesn't propagate
+					-- tainted tooltip height into the secure size calculation chain.
+					local origUpdateSize = EmbeddedItemTooltip_UpdateSize
+					EmbeddedItemTooltip_UpdateSize = function() end
+					self.Tooltip:Show()
+					EmbeddedItemTooltip_UpdateSize = origUpdateSize
+					-- Update the parent frame size ourselves. This is safe because we're already
+					-- in addon (tainted) context from hooksecurefunc, so taint can't spread further.
+					origUpdateSize(self)
 				end
 			end
 		end)
