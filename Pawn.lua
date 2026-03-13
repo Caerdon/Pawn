@@ -27,9 +27,6 @@ local PawnInfinity = 1.79769313E308
 -- Set to true once initialization completes
 local PawnIsInitialized
 
--- Set to true while updating an embedded item tooltip to suppress Show() calls that taint EmbeddedItemTooltip_UpdateSize
-local PawnIsUpdatingEmbeddedTooltip
-
 -- Name of our private tooltip defined in PawnUI.xml
 PawnPrivateTooltipName = "PawnPrivateTooltip1"
 
@@ -327,26 +324,24 @@ function PawnInitialize()
 			if PawnCommon.ColorTooltipBorder then PawnSetTooltipBorderColor(GameTooltip, 1, 1, 1) end
 		end)
 
-	-- World quest embedded tooltips
+	-- World quest embedded tooltips: wrap EmbeddedItemTooltip_UpdateSize so it always runs as
+	-- addon code, preventing "secret number" taint errors when Pawn's tooltip lines change
+	-- the tooltip's dimensions. This function is purely cosmetic (sizing), so running it in
+	-- insecure context is safe and lets it handle tainted dimensions from addon modifications.
+	if EmbeddedItemTooltip_UpdateSize then
+		local origEmbeddedUpdateSize = EmbeddedItemTooltip_UpdateSize
+		EmbeddedItemTooltip_UpdateSize = function(...)
+			return origEmbeddedUpdateSize(...)
+		end
+	end
+
 	hooksecurefunc("EmbeddedItemTooltip_SetItemByQuestReward",
 		function(self, QuestLogIndex, QuestID, ...)
 			if PawnCommon.ShowQuestUpgradeAdvisor then
 				local ItemName, ItemTexture = GetQuestLogRewardInfo(QuestLogIndex, QuestID)
 				if ItemName and ItemTexture then
-					-- Suppress Show() inside PawnUpdateTooltip to avoid tainting EmbeddedItemTooltip_UpdateSize.
-					PawnIsUpdatingEmbeddedTooltip = true
 					PawnUpdateTooltip(self.Tooltip:GetName(), "SetQuestLogItem", "reward", QuestLogIndex, QuestID, ...)
-					PawnIsUpdatingEmbeddedTooltip = false
-					-- Now resize the tooltip to include our added lines. Temporarily replace
-					-- EmbeddedItemTooltip_UpdateSize with a no-op so that Show() doesn't propagate
-					-- tainted tooltip height into the secure size calculation chain.
-					local origUpdateSize = EmbeddedItemTooltip_UpdateSize
-					EmbeddedItemTooltip_UpdateSize = function() end
-					self.Tooltip:Show()
-					EmbeddedItemTooltip_UpdateSize = origUpdateSize
-					-- Update the parent frame size ourselves. This is safe because we're already
-					-- in addon (tainted) context from hooksecurefunc, so taint can't spread further.
-					origUpdateSize(self)
+					self.Tooltip:Show() -- resizes the tooltip's boundaries in case our annotation made it wider
 				end
 			end
 		end)
@@ -1826,8 +1821,7 @@ function PawnUpdateTooltip(TooltipName, MethodName, Param1, ...)
 	end
 
 	-- Show the updated tooltip.
-	-- Skip Show() for embedded tooltips to avoid tainting their size calculations.
-	if TooltipWasUpdated and not PawnIsUpdatingEmbeddedTooltip then Tooltip:Show() end
+	if TooltipWasUpdated then Tooltip:Show() end
 
 	if Item and PawnCommon.DebugDoubleTooltips and TooltipName == "GameTooltip" then
 		VgerCore.Message("===== Annotating " .. TooltipName .. " for " .. tostring(Item.Name) .. ": =====")
