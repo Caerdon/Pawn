@@ -324,14 +324,26 @@ function PawnInitialize()
 			if PawnCommon.ColorTooltipBorder then PawnSetTooltipBorderColor(GameTooltip, 1, 1, 1) end
 		end)
 
-	-- World quest embedded tooltips: wrap EmbeddedItemTooltip_UpdateSize so it always runs as
-	-- addon code, preventing "secret number" taint errors when Pawn's tooltip lines change
-	-- the tooltip's dimensions. This function is purely cosmetic (sizing), so running it in
-	-- insecure context is safe and lets it handle tainted dimensions from addon modifications.
+	-- World quest embedded tooltips: replace EmbeddedItemTooltip_UpdateSize entirely with addon
+	-- code. The original Blizzard function does arithmetic on tooltip dimensions which causes
+	-- "secret number" taint errors when Pawn's tooltip annotations change the dimensions.
+	-- Replacing (not wrapping) the function ensures arithmetic runs in addon context.
 	if EmbeddedItemTooltip_UpdateSize then
-		local origEmbeddedUpdateSize = EmbeddedItemTooltip_UpdateSize
-		EmbeddedItemTooltip_UpdateSize = function(...)
-			return origEmbeddedUpdateSize(...)
+		EmbeddedItemTooltip_UpdateSize = function(self)
+			local itemTooltipExtraBorderHeight = 22
+			if self.Tooltip:IsShown() then
+				local ok, width, height = pcall(function()
+					local w = self.Tooltip:GetWidth() + self.Icon:GetWidth()
+					local h = math.max(self.Tooltip:GetHeight() - itemTooltipExtraBorderHeight, self.Icon:GetHeight())
+					return w, h
+				end)
+				if ok then
+					self:SetSize(width, height)
+				end
+			elseif self.FollowerTooltip:IsShown() then
+				self:SetSize(self.FollowerTooltip:GetSize())
+			end
+			GameTooltip_CalculatePadding(self:GetParent())
 		end
 	end
 
@@ -341,7 +353,9 @@ function PawnInitialize()
 				local ItemName, ItemTexture = GetQuestLogRewardInfo(QuestLogIndex, QuestID)
 				if ItemName and ItemTexture then
 					PawnUpdateTooltip(self.Tooltip:GetName(), "SetQuestLogItem", "reward", QuestLogIndex, QuestID, ...)
-					self.Tooltip:Show() -- resizes the tooltip's boundaries in case our annotation made it wider
+					-- Call our replacement directly to resize; avoid self.Tooltip:Show()
+					-- which triggers OnSizeChanged in a secure context causing taint errors.
+					EmbeddedItemTooltip_UpdateSize(self)
 				end
 			end
 		end)
