@@ -27,6 +27,10 @@ local PawnInfinity = 1.79769313E308
 -- Set to true once initialization completes
 local PawnIsInitialized
 
+-- Set to true while annotating an embedded item tooltip to suppress Show() calls that would
+-- taint the tooltip's dimensions as "secret numbers"
+local PawnIsUpdatingEmbeddedTooltip
+
 -- Name of our private tooltip defined in PawnUI.xml
 PawnPrivateTooltipName = "PawnPrivateTooltip1"
 
@@ -324,40 +328,20 @@ function PawnInitialize()
 			if PawnCommon.ColorTooltipBorder then PawnSetTooltipBorderColor(GameTooltip, 1, 1, 1) end
 		end)
 
-	-- World quest embedded tooltips: replace EmbeddedItemTooltip_UpdateSize entirely with addon
-	-- code. The original Blizzard function does arithmetic on tooltip dimensions which causes
-	-- "secret number" taint errors when Pawn's tooltip annotations change the dimensions.
-	-- We use a re-entrancy guard because GetWidth()/SetSize() can trigger OnSizeChanged which
-	-- calls back into this function, and pcall to handle tainted "secret number" values.
-	if EmbeddedItemTooltip_UpdateSize then
-		local isUpdatingSize = false
-		EmbeddedItemTooltip_UpdateSize = function(self)
-			if isUpdatingSize then return end
-			isUpdatingSize = true
-			pcall(function()
-				local itemTooltipExtraBorderHeight = 22
-				if self.Tooltip:IsShown() then
-					local w = self.Tooltip:GetWidth() + self.Icon:GetWidth()
-					local h = math.max(self.Tooltip:GetHeight() - itemTooltipExtraBorderHeight, self.Icon:GetHeight())
-					self:SetSize(w, h)
-				elseif self.FollowerTooltip:IsShown() then
-					self:SetSize(self.FollowerTooltip:GetSize())
-				end
-				GameTooltip_CalculatePadding(self:GetParent())
-			end)
-			isUpdatingSize = false
-		end
-	end
-
+	-- World quest embedded tooltips: annotate the reward item with Pawn upgrade info.
+	-- We must NOT call Show() on the embedded tooltip or replace EmbeddedItemTooltip_UpdateSize,
+	-- because any addon-triggered resize taints the frame dimensions as "secret numbers" that
+	-- Blizzard's arithmetic in EmbeddedItemTooltip_UpdateSize / GameTooltip_CalculatePadding
+	-- cannot use. Instead, we add our annotation text (visible via AddLine) and skip resizing.
+	-- The Blizzard code has already sized the frame before our hooksecurefunc fires.
 	hooksecurefunc("EmbeddedItemTooltip_SetItemByQuestReward",
 		function(self, QuestLogIndex, QuestID, ...)
 			if PawnCommon.ShowQuestUpgradeAdvisor then
 				local ItemName, ItemTexture = GetQuestLogRewardInfo(QuestLogIndex, QuestID)
 				if ItemName and ItemTexture then
+					PawnIsUpdatingEmbeddedTooltip = true
 					PawnUpdateTooltip(self.Tooltip:GetName(), "SetQuestLogItem", "reward", QuestLogIndex, QuestID, ...)
-					-- Call our replacement directly to resize; avoid self.Tooltip:Show()
-					-- which triggers OnSizeChanged in a secure context causing taint errors.
-					EmbeddedItemTooltip_UpdateSize(self)
+					PawnIsUpdatingEmbeddedTooltip = false
 				end
 			end
 		end)
@@ -1836,8 +1820,9 @@ function PawnUpdateTooltip(TooltipName, MethodName, Param1, ...)
 		PawnAddTooltipLine(Tooltip, "[Pawn update #" .. TooltipUpdateCounter .. "]", VgerCore.Color.BlueR, VgerCore.Color.BlueG, VgerCore.Color.BlueB)
 	end
 
-	-- Show the updated tooltip.
-	if TooltipWasUpdated then Tooltip:Show() end
+	-- Show the updated tooltip.  Skip Show() for embedded tooltips to avoid tainting their
+	-- dimensions, which causes "secret number" errors in EmbeddedItemTooltip_UpdateSize.
+	if TooltipWasUpdated and not PawnIsUpdatingEmbeddedTooltip then Tooltip:Show() end
 
 	if Item and PawnCommon.DebugDoubleTooltips and TooltipName == "GameTooltip" then
 		VgerCore.Message("===== Annotating " .. TooltipName .. " for " .. tostring(Item.Name) .. ": =====")
