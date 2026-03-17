@@ -327,23 +327,25 @@ function PawnInitialize()
 	-- World quest embedded tooltips: replace EmbeddedItemTooltip_UpdateSize entirely with addon
 	-- code. The original Blizzard function does arithmetic on tooltip dimensions which causes
 	-- "secret number" taint errors when Pawn's tooltip annotations change the dimensions.
-	-- Replacing (not wrapping) the function ensures arithmetic runs in addon context.
+	-- We use a re-entrancy guard because GetWidth()/SetSize() can trigger OnSizeChanged which
+	-- calls back into this function, and pcall to handle tainted "secret number" values.
 	if EmbeddedItemTooltip_UpdateSize then
+		local isUpdatingSize = false
 		EmbeddedItemTooltip_UpdateSize = function(self)
-			local itemTooltipExtraBorderHeight = 22
-			if self.Tooltip:IsShown() then
-				local ok, width, height = pcall(function()
+			if isUpdatingSize then return end
+			isUpdatingSize = true
+			pcall(function()
+				local itemTooltipExtraBorderHeight = 22
+				if self.Tooltip:IsShown() then
 					local w = self.Tooltip:GetWidth() + self.Icon:GetWidth()
 					local h = math.max(self.Tooltip:GetHeight() - itemTooltipExtraBorderHeight, self.Icon:GetHeight())
-					return w, h
-				end)
-				if ok then
-					self:SetSize(width, height)
+					self:SetSize(w, h)
+				elseif self.FollowerTooltip:IsShown() then
+					self:SetSize(self.FollowerTooltip:GetSize())
 				end
-			elseif self.FollowerTooltip:IsShown() then
-				self:SetSize(self.FollowerTooltip:GetSize())
-			end
-			GameTooltip_CalculatePadding(self:GetParent())
+				GameTooltip_CalculatePadding(self:GetParent())
+			end)
+			isUpdatingSize = false
 		end
 	end
 
